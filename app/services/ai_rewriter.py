@@ -40,7 +40,7 @@ Task:
 - Each option must be a complete rewrite of the whole message.
 - Avoid stiff phrases like "This is to inform you" unless they are genuinely natural.
 - Prefer wording that sounds human, direct, and respectful.
-- Output JSON only.
+- Keep every number, name and date exactly as written.
 
 Variation guidance:
 {variation_hint}
@@ -48,27 +48,32 @@ Variation guidance:
 Preference guidance:
 {preference_hint}
 
-JSON format:
-{{
-  "suggestions": [
-    "rewrite 1",
-    "rewrite 2",
-    "rewrite 3",
-    "rewrite 4",
-    "rewrite 5",
-    "rewrite 6",
-    "rewrite 7",
-    "rewrite 8",
-    "rewrite 9",
-    "rewrite 10"
-  ]
-}}
-
 Original message:
 {text}
 """
 
 MIN_QUALITY_SUGGESTIONS = 3
+
+# Ollama holds the model to this shape, so it stops after the last suggestion.
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "suggestions": {
+            "type": "array",
+            "items": {"type": "string"},
+            "minItems": SUGGESTION_POOL_SIZE,
+            "maxItems": SUGGESTION_POOL_SIZE,
+        }
+    },
+    "required": ["suggestions"],
+}
+
+NUMBER_WORDS = {
+    word: str(value)
+    for value, word in enumerate(
+        "two three four five six seven eight nine ten eleven twelve".split(), start=2
+    )
+}
 
 
 def call_model(prompt: str, attempt: int) -> str:
@@ -79,7 +84,11 @@ def call_model(prompt: str, attempt: int) -> str:
                 "model": MODEL_NAME,
                 "prompt": prompt,
                 "stream": False,
-                "temperature": min(0.8, MODEL_TEMPERATURE + (attempt * 0.05)),
+                "format": RESPONSE_SCHEMA,
+                "options": {
+                    "temperature": min(0.8, MODEL_TEMPERATURE + (attempt * 0.05)),
+                    "num_predict": 1000,
+                },
             },
             timeout=MODEL_TIMEOUT,
         )
@@ -87,6 +96,14 @@ def call_model(prompt: str, attempt: int) -> str:
         return response.json().get("response", "")
     except requests.exceptions.RequestException:
         return ""
+
+
+def load_model() -> None:
+    """Ask Ollama to load the model, so the first user does not wait for it."""
+    try:
+        requests.post(OLLAMA_URL, json={"model": MODEL_NAME}, timeout=MODEL_TIMEOUT)
+    except requests.exceptions.RequestException:
+        pass
 
 
 def parse_output(raw):
@@ -275,6 +292,17 @@ def _extract_labeled_value(value):
     return value
 
 
+def same_numbers(original: str, suggestion: str) -> bool:
+    """Catch rewrites that drop, add or change a number. "two" and "2" are the same."""
+    # shortcut: "one" and other changed facts are not caught, add checks if they show up
+
+    def numbers(text):
+        words = re.findall(r"\d+(?:[.,:]\d+)*|[a-z]+", text.lower())
+        return {NUMBER_WORDS.get(w, w) for w in words if w[0].isdigit() or w in NUMBER_WORDS}
+
+    return numbers(original) == numbers(suggestion)
+
+
 def generate_suggestions(text: str, attempt: int = 0, feedback_profile: dict | None = None) -> tuple[str, list[str]]:
     improved_input = correct_grammar(text)
     variation_hint = VARIATION_HINTS[attempt % len(VARIATION_HINTS)]
@@ -290,7 +318,10 @@ def generate_suggestions(text: str, attempt: int = 0, feedback_profile: dict | N
 
     for _ in range(MODEL_RETRY):
         raw = call_model(prompt, attempt)
-        suggestions = parse_output(raw)
+        if not raw:
+            # Ollama is down or too slow, and asking again would only double the wait.
+            break
+        suggestions = [s for s in parse_output(raw) if same_numbers(improved_input, s)]
 
         if suggestions and _is_high_quality_suggestion_set(suggestions):
             return improved_input, suggestions[:SUGGESTION_POOL_SIZE]

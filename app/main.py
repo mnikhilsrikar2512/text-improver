@@ -1,3 +1,4 @@
+import threading
 import time
 import uuid
 
@@ -6,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
 from app.config import ALLOWED_ORIGINS, API_TITLE, API_VERSION, WARM_DEPENDENCIES_ON_STARTUP
+from app.services.ai_rewriter import load_model
 from app.services.grammar_service import warm_grammar_service
 
 app = FastAPI(title=API_TITLE, version=API_VERSION)
@@ -33,5 +35,7 @@ async def add_request_metadata(request: Request, call_next):
 def warm_dependencies():
     if WARM_DEPENDENCIES_ON_STARTUP:
         warm_grammar_service()
+        # In the background, because loading the model can take longer than starting the API.
+        threading.Thread(target=load_model, daemon=True).start()
 
 app.include_router(router)

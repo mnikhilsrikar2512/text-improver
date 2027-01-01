@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.config import MAX_ATTEMPTS
@@ -47,6 +49,7 @@ class ImproveResponse(BaseModel):
     suggestions: list[str]
     attempt_metadata: AttemptMetadata
     cached: bool
+    source: Literal["cache", "model", "fallback"]
     latency_ms: int
 
 

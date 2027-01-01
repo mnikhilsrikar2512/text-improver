@@ -24,6 +24,7 @@ from app.services.guardrails import enforce_guardrails, validate_input
 from app.services.rate_limiter import check_rate_limit
 from app.services.system_health import readiness_status
 from app.utils.hash_utils import build_cache_key
+from app.services.metrics import get_metrics, record
 from app.utils.logger import log_event
 
 router = APIRouter()
@@ -97,6 +98,11 @@ def ready():
     }
 
 
+@router.get("/metrics")
+def metrics():
+    return get_metrics()
+
+
 @router.post("/feedback", response_model=FeedbackResponse)
 def submit_feedback(req: FeedbackRequest):
     original_text = validate_input(req.text)
@@ -131,6 +137,7 @@ def improve_text(req: ImproveRequest, request: Request):
     cache_hit = bool(cached_payload)
 
     should_generate = not cached_payload
+    source = "cache"
 
     if cached_payload:
         if is_cache_payload_compatible(cached_payload) and cache_matches_feedback(cached_payload, feedback_profile):
@@ -155,26 +162,30 @@ def improve_text(req: ImproveRequest, request: Request):
     if should_generate:
         improved_input, suggestions = generate_suggestions(guarded_text, req.attempt, feedback_profile=feedback_profile)
 
+        source = "model" if suggestions else "fallback"
         if not suggestions:
             suggestions = fallback_rewrite(improved_input, req.attempt)
 
         suggestions = apply_feedback_learning(normalize_suggestions(suggestions), feedback_profile)
-        cache_suggestions(
-            key,
-            {
-                "improved_input": improved_input,
-                "suggestion_pool": suggestions,
-                "cache_metadata": {
-                    "cache_version": CACHE_VERSION,
-                    "model_name": MODEL_NAME,
-                    "prompt_version": PROMPT_VERSION,
-                    "pool_size": SUGGESTION_POOL_SIZE,
-                    "feedback_version": feedback_signature(feedback_profile),
+        # Fallback answers are not kept, so the model gets another chance next time.
+        if source == "model":
+            cache_suggestions(
+                key,
+                {
+                    "improved_input": improved_input,
+                    "suggestion_pool": suggestions,
+                    "cache_metadata": {
+                        "cache_version": CACHE_VERSION,
+                        "model_name": MODEL_NAME,
+                        "prompt_version": PROMPT_VERSION,
+                        "pool_size": SUGGESTION_POOL_SIZE,
+                        "feedback_version": feedback_signature(feedback_profile),
+                    },
                 },
-            },
-        )
+            )
 
     if not suggestions:
+        source = "fallback"
         suggestions = fallback_rewrite(improved_input if cache_hit else guarded_text, req.attempt)
         suggestions = apply_feedback_learning(normalize_suggestions(suggestions), feedback_profile)
 
@@ -183,6 +194,7 @@ def improve_text(req: ImproveRequest, request: Request):
 
     suggestions, selected_index, attempt_metadata = select_attempt_batch(suggestions, req.attempt)
     latency = int((time.time() - start) * 1000)
+    record(source, latency)
 
     log_event(
         source_ip=ip,
@@ -205,5 +217,6 @@ def improve_text(req: ImproveRequest, request: Request):
         "suggestions": suggestions,
         "attempt_metadata": attempt_metadata,
         "cached": cache_hit,
+        "source": source,
         "latency_ms": latency,
     }

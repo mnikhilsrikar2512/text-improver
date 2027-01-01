@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -9,8 +10,10 @@ import app.services.cache_service as cache_service
 import app.services.feedback_service as feedback_service
 import app.services.fallback_rewriter as fallback_rewriter
 import app.services.guardrails as guardrails
+import app.services.metrics as metrics
 import app.services.rate_limiter as rate_limiter
 import app.services.system_health as system_health
+from app.config import SUGGESTION_POOL_SIZE
 from app.utils.hash_utils import build_cache_key
 
 
@@ -98,13 +101,46 @@ class AiRewriterParseTests(unittest.TestCase):
         with patch.object(
             ai_rewriter,
             "call_model",
-            side_effect=["not json", '{"suggestions":["One"]}', '{"suggestions":["Two"]}'],
+            side_effect=["not json", '{"suggestions":["One"]}'],
         ) as call_model:
             improved_input, suggestions = ai_rewriter.generate_suggestions("sample")
 
         self.assertEqual(improved_input, "sample")
         self.assertEqual(suggestions, [])
-        self.assertEqual(call_model.call_count, 3)
+        self.assertEqual(call_model.call_count, 2)
+
+    def test_generate_suggestions_does_not_retry_an_unreachable_model(self):
+        with patch.object(ai_rewriter, "call_model", return_value="") as call_model:
+            self.assertEqual(ai_rewriter.generate_suggestions("sample"), ("sample", []))
+
+        call_model.assert_called_once()
+
+    def test_generate_suggestions_drops_rewrites_that_change_a_number(self):
+        raw = json.dumps({"suggestions": [
+            "I have two meetings tomorrow morning.",
+            "I have 3 meetings tomorrow morning.",
+            "Tomorrow morning I have 2 meetings.",
+            "There are 2 meetings on my calendar tomorrow.",
+            "I have meetings tomorrow morning.",
+        ]})
+        with patch.object(ai_rewriter, "call_model", return_value=raw):
+            _, suggestions = ai_rewriter.generate_suggestions("i have 2 meeting tomorrow")
+
+        self.assertEqual(suggestions, [
+            "I have two meetings tomorrow morning.",
+            "Tomorrow morning I have 2 meetings.",
+            "There are 2 meetings on my calendar tomorrow.",
+        ])
+
+    def test_call_model_sends_schema_and_temperature_where_ollama_reads_them(self):
+        with patch.object(ai_rewriter.requests, "post") as post:
+            post.return_value.json.return_value = {"response": "ok"}
+            ai_rewriter.call_model("prompt", attempt=1)
+
+        body = post.call_args.kwargs["json"]
+        self.assertNotIn("temperature", body)
+        self.assertAlmostEqual(body["options"]["temperature"], ai_rewriter.MODEL_TEMPERATURE + 0.05)
+        self.assertEqual(body["format"], ai_rewriter.RESPONSE_SCHEMA)
 
     def test_generate_suggestions_retries_when_output_is_low_quality(self):
         with patch.object(
@@ -132,12 +168,25 @@ class AiRewriterParseTests(unittest.TestCase):
 class FallbackRewriteTests(unittest.TestCase):
 
     def test_fallback_rewrite_rotates_by_attempt(self):
-        with patch.object(fallback_rewriter, "correct_grammar", return_value="Need to reschedule"):
-            first_batch = fallback_rewriter.fallback_rewrite("Need to reschedule", attempt=0)
-            second_batch = fallback_rewriter.fallback_rewrite("Need to reschedule", attempt=1)
+        text = "Thank you for the quick review"
+        with patch.object(fallback_rewriter, "correct_grammar", return_value=text):
+            first_batch = fallback_rewriter.fallback_rewrite(text, attempt=0)
+            second_batch = fallback_rewriter.fallback_rewrite(text, attempt=1)
 
         self.assertNotEqual(first_batch[0], second_batch[0])
-        self.assertEqual(len(first_batch), 10)
+        self.assertEqual(len(first_batch), fallback_rewriter.SUGGESTION_POOL_SIZE)
+
+    def test_fallback_rewrite_never_wraps_a_sentence_it_does_not_know(self):
+        unchanged = {
+            "we had to leave the meeting early": "We had to leave the meeting early.",
+            "Sorry for the late reply": "Sorry for the late reply.",
+            "I am not well versed in SQL, can you help?": "I am not well versed in SQL, can you help?",
+            # The sick leave templates have no room for the end date.
+            "I am sick today and need leave until Friday": "I am sick today and need leave until Friday.",
+        }
+        with patch.object(fallback_rewriter, "correct_grammar", side_effect=lambda value: value):
+            for text, expected in unchanged.items():
+                self.assertEqual(fallback_rewriter.fallback_rewrite(text), [expected])
 
     def test_fallback_rewrite_varies_by_intent(self):
         with patch.object(
@@ -248,7 +297,14 @@ class RedisBackedServiceTests(unittest.TestCase):
 
         self.assertIn("rewrite:", key)
         self.assertIn("batch3", key)
-        self.assertIn("pool12", key)
+        self.assertIn(f"pool{SUGGESTION_POOL_SIZE}", key)
+
+    def test_cache_key_ignores_typing_differences_only(self):
+        key = build_cache_key("I can't come, meeting is at 2.5")
+        for same in ["i cant come,  meeting is at 2.5.", "I can\u2019t come, meeting is at 2.5!"]:
+            self.assertEqual(build_cache_key(same), key)
+        for different in ["I can come, meeting is at 2.5", "I can't come, meeting is at 25", "I can't come, meeting is at 2.5?"]:
+            self.assertNotEqual(build_cache_key(different), key)
 
     def test_get_cached_returns_none_when_redis_errors(self):
         broken_redis = Mock()
@@ -320,3 +376,18 @@ class SystemHealthTests(unittest.TestCase):
 
         self.assertFalse(readiness["ready"])
         self.assertEqual(readiness["components"]["redis"], "unavailable")
+
+
+class MetricsTests(unittest.TestCase):
+
+    def test_metrics_report_share_and_average_time_per_source(self):
+        zeros = {"cache": 0, "model": 0, "fallback": 0}
+        with patch.object(metrics, "_counts", dict(zeros)), patch.object(metrics, "_total_ms", dict(zeros)):
+            self.assertEqual(metrics.get_metrics()["cache_hit_rate"], 0.0)
+            for source, latency in [("model", 900), ("cache", 2), ("cache", 4), ("fallback", 10)]:
+                metrics.record(source, latency)
+            report = metrics.get_metrics()
+
+        self.assertEqual(report["requests"], 4)
+        self.assertEqual(report["cache_hit_rate"], 0.5)
+        self.assertEqual(report["sources"]["cache"], {"count": 2, "average_ms": 3})

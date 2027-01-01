@@ -84,6 +84,7 @@ class ImproveTextRouteTests(unittest.TestCase):
         self.assertEqual(response["attempt_metadata"]["next_attempt"], 2)
         self.assertFalse(response["attempt_metadata"]["wrapped"])
         self.assertTrue(response["cached"])
+        self.assertEqual(response["source"], "cache")
         self.assertIsInstance(response["latency_ms"], int)
         self.assertEqual(log_event.call_args.kwargs["request_id"], "req-123")
 
@@ -203,7 +204,8 @@ class ImproveTextRouteTests(unittest.TestCase):
             response = routes.improve_text(request_model, self.request)
 
         fallback_rewrite.assert_called_once_with("Need to reschedule", 1)
-        cache_suggestions.assert_called_once()
+        cache_suggestions.assert_not_called()
+        self.assertEqual(response["source"], "fallback")
         self.assertEqual(response["suggestions"], ["fallback one.", "fallback two."])
         self.assertEqual(response["selected_suggestion"], "fallback one.")
         self.assertEqual(response["attempt_metadata"]["batch_size"], 2)
