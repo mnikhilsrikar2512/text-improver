@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text Improver</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b2a6b'/%3E%3Cpath d='M8 11h16M8 17h11M8 23h7' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --ink: #1d1c3b; --soft: #615f80; --page: #f3f3fa; --paper: #fff; --line: #d4d3e6;
+  --indigo: #2b2a6b; --indigo-dark: #1c1b4e; --mark: #ffe27a; --good: #17633f; --bad: #8f1d3f;
+  font-family: "Seravek", "Gill Sans Nova", "Segoe UI", "Noto Sans", sans-serif; color: var(--ink); background: var(--page);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; line-height: 1.5; }
+h1, h2, p { margin: 0; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .55; }
+:focus-visible { outline: 3px solid #7b79e0; outline-offset: 2px; }
+main { max-width: 1120px; margin: 0 auto; padding: 48px 24px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px 56px; }
+header { grid-column: 1 / -1; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.1; letter-spacing: -.02em; }
+header p { margin-top: 8px; max-width: 60ch; color: var(--soft); font-size: 1.0625rem; }
+h2 { font-size: 1.125rem; }
+.draft { display: grid; gap: 12px; align-content: start; }
+label { font-size: 1.125rem; font-weight: 700; }
+textarea { width: 100%; min-height: 190px; padding: 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font-size: 1.125rem; resize: vertical; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.row span, .source { color: var(--soft); }
+.primary { padding: 11px 22px; border: 0; border-radius: 4px; background: var(--indigo); color: #fff; font-weight: 700; }
+.primary:hover { background: var(--indigo-dark); }
+.link { padding: 2px 0; border: 0; background: none; color: var(--indigo); text-decoration: underline; text-underline-offset: 3px; }
+.results { display: grid; gap: 4px; align-content: start; }
+.empty { padding-top: 12px; color: var(--soft); max-width: 42ch; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { padding: 18px 0; border-bottom: 1px solid var(--line); }
+li p { font-size: 1.1875rem; }
+li .row { margin-top: 10px; justify-content: flex-start; }
+li.accepted p { color: var(--good); }
+li.accepted .row span { color: var(--good); font-weight: 700; }
+mark { padding: 0 3px; border-radius: 3px; background: var(--mark); color: inherit; }
+.error { color: var(--bad); font-weight: 700; }
+.foot { padding-top: 14px; }
+@media (max-width: 800px) { main { grid-template-columns: 1fr; padding: 28px 18px; gap: 28px; } textarea { min-height: 130px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Say it the way you meant it</h1>
+    <p>Type a rough message and pick a clearer version. The model runs on this computer, so your words stay here.</p>
+  </header>
+
+  <form class="draft" id="form">
+    <label for="text">Your message</label>
+    <textarea id="text" maxlength="1000" required>i cant come office tomorrow, have 2 meeting, pls tell Ravi</textarea>
+    <div class="row">
+      <span id="count"></span>
+      <button class="primary" id="improve">Improve message</button>
+    </div>
+    <p class="error" id="error" role="alert" hidden></p>
+  </form>
+
+  <section class="results" aria-live="polite">
+    <h2>Clearer versions</h2>
+    <p class="empty" id="empty">Three versions appear here. Numbers are highlighted so you can check them at a glance.</p>
+    <ul id="list"></ul>
+    <div class="row foot" id="foot" hidden>
+      <span class="source" id="source"></span>
+      <button class="link" type="button" id="more">Show other versions</button>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const SOURCES = { model: "Written by the local model", cache: "Saved from an earlier request", fallback: "The model is unavailable, so this is only tidied" };
+const NUMBERS = /(\d+(?:[.,:]\d+)*|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)/i;
+const EMPTY = $("empty").textContent;
+let message = "";
+let attempt = 0;
+
+const countCharacters = () => { $("count").textContent = `${$("text").value.length} of 1,000 characters`; };
+
+async function post(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The request failed. Check the message and try again.");
+  return data;
+}
+
+function button(label, onClick) {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.className = "link";
+  element.textContent = label;
+  element.addEventListener("click", onClick);
+  return element;
+}
+
+function showError(error) {
+  $("error").textContent = error.message;
+  $("error").hidden = false;
+}
+
+async function act(row, work, done) {
+  row.querySelectorAll("button").forEach((element) => { element.disabled = true; });
+  try {
+    await work();
+    done();
+  } catch (error) {
+    row.querySelectorAll("button").forEach((element) => { element.disabled = false; });
+    showError(error);
+  }
+}
+
+function addVersion(text) {
+  const item = document.createElement("li");
+  const line = document.createElement("p");
+  // split() keeps the captured numbers at the odd positions
+  text.split(NUMBERS).forEach((part, index) => {
+    if (index % 2 === 0) return line.append(part);
+    const mark = document.createElement("mark");
+    mark.textContent = part;
+    line.append(mark);
+  });
+  const row = document.createElement("div");
+  row.className = "row";
+  const source = message;
+  row.append(
+    button("Copy and use this", () => act(row, async () => {
+      await navigator.clipboard.writeText(text);
+      await post("/feedback", { text: source, accepted_suggestion: text });
+    }, () => {
+      item.className = "accepted";
+      const note = document.createElement("span");
+      note.textContent = "Copied";
+      row.replaceChildren(note);
+    })),
+    button("Not like this", () => act(row, () => post("/feedback", { text: source, rejected_suggestions: [text] }), () => item.remove())),
+  );
+  item.append(line, row);
+  $("list").append(item);
+}
+
+async function improve() {
+  $("error").hidden = true;
+  $("list").replaceChildren();
+  $("foot").hidden = true;
+  $("empty").hidden = false;
+  $("empty").textContent = "Writing. The model can take up to half a minute.";
+  $("improve").disabled = $("more").disabled = true;
+  try {
+    const data = await post("/improve-text", { text: message, attempt });
+    data.suggestions.forEach(addVersion);
+    $("source").textContent = SOURCES[data.source];
+    $("foot").hidden = false;
+    $("empty").hidden = true;
+  } catch (error) {
+    $("empty").textContent = EMPTY;
+    showError(error);
+  } finally {
+    $("improve").disabled = $("more").disabled = false;
+  }
+}
+
+$("text").addEventListener("input", countCharacters);
+$("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  message = $("text").value.trim();
+  attempt = 0;
+  improve();
+});
+$("more").addEventListener("click", () => { attempt = (attempt + 1) % 10; improve(); });
+countCharacters();
+</script>
+</body>
+</html>
