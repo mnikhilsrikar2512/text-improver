@@ -75,7 +75,7 @@ Set these as environment variables. The full list is in `app/config.py`.
 | `REQUIRE_REDIS` | on in production | Refuse requests when Redis is down |
 | `ALLOWED_ORIGINS` | `*` | Websites allowed to call the API |
 
-Every request is written to `audit.log`, including its text. Treat that file as private, or move it with `AUDIT_LOG_PATH`.
+Every request is written to `audit.log` with its IP address, time taken and a hash of the text, never the text itself. Change the location with `AUDIT_LOG_PATH`.
 
 ## Limits
 
