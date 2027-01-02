@@ -5,6 +5,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 import app.api.routes as routes
+import app.main as main
 from app.config import CACHE_VERSION, MODEL_NAME, PROMPT_VERSION, SUGGESTION_POOL_SIZE
 
 
@@ -18,6 +19,9 @@ class ImproveTextRouteTests(unittest.TestCase):
 
     def test_health_returns_ok_status(self):
         self.assertEqual(routes.health(), {"status": "ok"})
+
+    def test_page_is_served_from_an_existing_file(self):
+        self.assertIn("Your message", main.page().path.read_text())
 
     def test_ready_returns_ready_status(self):
         with patch.object(routes, "readiness_status", return_value={"ready": True, "components": {"redis": "ok"}}):

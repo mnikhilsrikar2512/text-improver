@@ -1,9 +1,11 @@
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from app.api.routes import router
 from app.config import ALLOWED_ORIGINS, API_TITLE, API_VERSION, WARM_DEPENDENCIES_ON_STARTUP
@@ -37,5 +39,11 @@ def warm_dependencies():
         warm_grammar_service()
         # In the background, because loading the model can take longer than starting the API.
         threading.Thread(target=load_model, daemon=True).start()
+
+
+@app.get("/", include_in_schema=False)
+def page():
+    return FileResponse(Path(__file__).with_name("page.html"))
+
 
 app.include_router(router)

@@ -10,6 +10,8 @@ Turns a rough workplace message into clear, polite alternatives, using a languag
 
 Built with FastAPI, Ollama, Redis and LanguageTool.
 
+![The page: a rough message on the left and three clearer versions on the right, with the numbers highlighted](docs/images/page.png)
+
 ## How a request is answered
 
 1. **Check:** the message is checked for length and abusive language, and callers are rate limited.
@@ -49,12 +51,13 @@ curl localhost:8000/improve-text -H "Content-Type: application/json" \
   -d '{"text": "i cant come office tomorrow, have 2 meeting, pls tell Ravi", "attempt": 0}'
 ```
 
-Interactive docs are at http://127.0.0.1:8000/docs.
+Open http://127.0.0.1:8000 for the page, or http://127.0.0.1:8000/docs for the interactive API docs.
 
 ## Endpoints
 
 | Endpoint | What it does |
 | --- | --- |
+| `GET /` | The page shown above. Copying a version or choosing "Not like this" also sends feedback. |
 | `POST /improve-text` | Returns three rewrites. Raise `attempt` to get the next three. |
 | `POST /feedback` | Records which suggestion was accepted or rejected, which shapes later answers for the same message. |
 | `GET /metrics` | Requests, cache hit rate and average time for each source. |
