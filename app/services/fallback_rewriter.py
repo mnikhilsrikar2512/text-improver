@@ -93,9 +93,13 @@ INTENT_TEMPLATES = {
 def fallback_rewrite(text: str, attempt: int = 0) -> list[str]:
     corrected = correct_grammar(text).strip()
     intent = _detect_intent(corrected)
-    content = _normalize_content(_strip_leading_phrase(corrected, intent).rstrip(".").strip(), intent)
-    if not content:
-        content = corrected.rstrip(".")
+    stripped = _strip_leading_phrase(corrected, intent)
+    content = _normalize_content(stripped.rstrip(".").strip(), intent)
+    needs_content = "{content" in INTENT_TEMPLATES[intent][0]
+    if stripped == corrected or bool(content) != needs_content:
+        # The templates only read correctly around a phrase they know. Anything else
+        # is returned tidied, because a wrapped guess can change what it says.
+        return [_finalize_sentence(corrected[:1].upper() + corrected[1:])]
 
     templates = INTENT_TEMPLATES[intent]
     start_index = attempt % len(templates)
@@ -220,6 +224,6 @@ def _normalize_content(content: str, intent: str) -> str:
 
 def _finalize_sentence(text: str) -> str:
     cleaned = " ".join(text.split()).strip()
-    if not cleaned.endswith("."):
+    if not cleaned.endswith((".", "?", "!")):
         cleaned += "."
     return cleaned

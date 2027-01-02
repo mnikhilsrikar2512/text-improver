@@ -3,13 +3,13 @@ import os
 
 API_TITLE = "AI Text Improver API"
 API_VERSION = "3.2.0"
-CACHE_VERSION = os.getenv("CACHE_VERSION", "rewrite_v1")
+CACHE_VERSION = os.getenv("CACHE_VERSION", "rewrite_v2")
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
 IS_PRODUCTION = ENVIRONMENT.lower() == "production"
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
-MODEL_NAME = os.getenv("MODEL_NAME", "llama3")
+MODEL_NAME = os.getenv("MODEL_NAME", "llama3.2:3b")
 
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
@@ -18,17 +18,17 @@ REDIS_TIMEOUT = float(os.getenv("REDIS_TIMEOUT", "1.5"))
 
 CACHE_TTL = int(os.getenv("CACHE_TTL", "3600"))
 SUGGESTION_COUNT = int(os.getenv("SUGGESTION_COUNT", "3"))
-SUGGESTION_POOL_SIZE = int(os.getenv("SUGGESTION_POOL_SIZE", "12"))
+SUGGESTION_POOL_SIZE = int(os.getenv("SUGGESTION_POOL_SIZE", "6"))
 MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "10"))
 FEEDBACK_TTL = int(os.getenv("FEEDBACK_TTL", "2592000"))
 
 RATE_LIMIT = int(os.getenv("RATE_LIMIT", "30"))
 RATE_WINDOW = int(os.getenv("RATE_WINDOW", "60"))
 
-MODEL_TIMEOUT = int(os.getenv("MODEL_TIMEOUT", "8"))
-MODEL_RETRY = int(os.getenv("MODEL_RETRY", "3"))
+MODEL_TIMEOUT = int(os.getenv("MODEL_TIMEOUT", "60"))
+MODEL_RETRY = int(os.getenv("MODEL_RETRY", "2"))
 MODEL_TEMPERATURE = float(os.getenv("MODEL_TEMPERATURE", "0.3"))
-PROMPT_VERSION = os.getenv("PROMPT_VERSION", "hr_prompt_v1")
+PROMPT_VERSION = os.getenv("PROMPT_VERSION", "hr_prompt_v2")
 
 MAX_LENGTH = int(os.getenv("MAX_LENGTH", "1000"))
 LANGUAGE_TOOL_LANGUAGE = os.getenv("LANGUAGE_TOOL_LANGUAGE", "en-US")
